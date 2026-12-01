@@ -11,7 +11,7 @@ import keyring
 if getattr(sys, "frozen", False):
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(Path(sys._MEIPASS) / "ms-playwright")
 
-from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError, Error as PlaywrightError
 
 APP_NAME = "Damen Data Downloader"
 PORTAL = "https://apps.damen.com.eg/home"
@@ -186,13 +186,40 @@ class App:
             downloads_path=str(Path(self.dest.get()))
         )
 
+    def _open_portal_page(self, page):
+        """Open the portal with a safe fallback and report HTTP/navigation failures clearly."""
+        attempts = [PORTAL, "https://apps.damen.com.eg/"]
+        errors = []
+        for url in attempts:
+            try:
+                response = page.goto(url, wait_until="commit", timeout=60000)
+                try:
+                    page.wait_for_load_state("domcontentloaded", timeout=15000)
+                except PlaywrightTimeoutError:
+                    pass
+                status = response.status if response else None
+                if status is not None and status >= 400:
+                    errors.append(f"{url} أعاد HTTP {status}")
+                    self._write(f"استجابة بوابة ضامن للعنوان {url}: HTTP {status}. تجربة عنوان الدخول البديل.")
+                    continue
+                self._write(f"تم فتح بوابة ضامن: {page.url}" + (f" (HTTP {status})" if status else ""))
+                return
+            except PlaywrightError as e:
+                errors.append(f"{url}: {str(e).splitlines()[0]}")
+                self._write(f"تعذر فتح {url}. سأجرب العنوان الرئيسي للبوابة.")
+        raise RuntimeError(
+            "لم أتمكن من فتح بوابة ضامن. " + " | ".join(errors) +
+            ". قد تكون البوابة ترفض الاتصال مؤقتًا أو تتطلب الوصول من جلسة/شبكة مصرح بها. "
+            "تحقق من فتح https://apps.damen.com.eg/home يدويًا في Chrome ثم أعد المحاولة."
+        )
+
     def _login_portal(self, profile):
         label = "الحساب الثاني" if profile=="merchants" else "الحساب المعتاد"
         self._write("فتح نافذة ضامن لتسجيل الدخول باستخدام "+label+". أدخل بياناتك بنفسك داخل نافذة المتصفح.")
         with sync_playwright() as pw:
             ctx=self._browser_context(pw,"portal_"+profile)
             page=ctx.pages[0] if ctx.pages else ctx.new_page()
-            page.goto(PORTAL,wait_until="domcontentloaded",timeout=60000)
+            self._open_portal_page(page)
             username,password=self._get_credentials(profile)
             if username and password:
                 try:
