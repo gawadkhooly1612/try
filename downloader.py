@@ -14,7 +14,7 @@ if getattr(sys, "frozen", False):
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError, Error as PlaywrightError
 
 APP_NAME = "Damen Data Downloader"
-PORTAL = "https://apps.damen.com.eg/home"
+PORTAL = "https://apps.damen.com.eg/"
 SHEETS = [
     ("Damen's Store - 2", "1baqVJuhcZCD08RwQ1lb_19pPcwMxS6iXnJjnDA8owb4", "0"),
     ("جرد المخزن", "1J8lLWHvb2ajFH66f19df2uq7hZIds8cat02UtDDITyg", "1409278387"),
@@ -188,7 +188,7 @@ class App:
 
     def _open_portal_page(self, page):
         """Open the portal with a safe fallback and report HTTP/navigation failures clearly."""
-        attempts = [PORTAL, "https://apps.damen.com.eg/"]
+        attempts = [PORTAL]
         errors = []
         for url in attempts:
             try:
@@ -210,7 +210,7 @@ class App:
         raise RuntimeError(
             "لم أتمكن من فتح بوابة ضامن. " + " | ".join(errors) +
             ". قد تكون البوابة ترفض الاتصال مؤقتًا أو تتطلب الوصول من جلسة/شبكة مصرح بها. "
-            "تحقق من فتح https://apps.damen.com.eg/home يدويًا في Chrome ثم أعد المحاولة."
+            "تحقق من فتح https://apps.damen.com.eg/ يدويًا في Chrome ثم أعد المحاولة."
         )
 
     def _login_portal(self, profile):
