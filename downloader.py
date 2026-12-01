@@ -87,6 +87,7 @@ class App:
         ttk.Button(actions,text="تسجيل الدخول إلى Google",command=lambda:self._thread(self._login_google)).pack(side="left")
         actions2=ttk.Frame(outer); actions2.pack(fill="x",pady=5)
         ttk.Button(actions2,text="تحميل تقرير التجار والمحصلين",command=lambda:self._thread(self._download_merchants)).pack(side="left")
+        ttk.Button(actions2,text="تحميل التحويلات والمعاملات",command=lambda:self._thread(self._download_other_portal_reports)).pack(side="left",padx=6)
         self.start_btn=ttk.Button(actions2,text="تحميل ملفي Google Sheets",command=lambda:self._thread(self._download_sheets)); self.start_btn.pack(side="left",padx=6)
         ttk.Button(actions2,text="فتح مجلد الحفظ",command=self._open_folder).pack(side="left",padx=6)
         ttk.Label(outer,text="سجل العمليات",font=("Segoe UI",11,"bold")).pack(anchor="w",pady=(8,4))
@@ -94,7 +95,7 @@ class App:
         self.log.pack(fill="both",expand=True)
         self._write("جاهز. سجّل الدخول من الأزرار أعلاه؛ ستُحفظ الجلسات محليًا على هذا الجهاز.")
         self._write("بيانات الدخول لا تُرسل إلى البرنامج ولا تُحفظ ككلمات مرور. لا يتم تعديل أي بيانات على البوابة أو جداول Google.")
-        self._write("تنزيل تقارير ضامن سيُفعّل بعد التحقق من شكل صفحة التقارير الفعلية.")
+        self._write("تم تحديد حقول تقارير ضامن من المعلومات التي أرسلتها. سيتم التحقق من عناصر الصفحة عند أول تشغيل.")
 
     def _choose(self):
         p=filedialog.askdirectory(initialdir=self.dest.get())
@@ -156,6 +157,46 @@ class App:
                 time.sleep(1)
             ctx.close()
         self._write("أُغلقت نافذة Google. تم الاحتفاظ بملف الجلسة المحلي.")
+
+    def _download_merchants(self):
+        self._download_portal_report("merchants","تقرير التجار والمحصلين","تقرير التجار و المحصلين",False)
+
+    def _download_other_portal_reports(self):
+        self._download_portal_report("normal","تقرير التحويلات","تقرير التحويلات",True)
+        self._download_portal_report("normal","تقرير المعاملات","تقرير المعاملات",True)
+
+    def _download_portal_report(self, profile, report, tab, use_dates):
+        self._set_status(report,"جارٍ التحميل…","#996600")
+        folder=today_folder(Path(self.dest.get()))
+        with sync_playwright() as pw:
+            ctx=self._browser_context(pw,"portal_"+profile)
+            page=ctx.pages[0] if ctx.pages else ctx.new_page()
+            try:
+                page.goto("https://apps.damen.com.eg/reportsNew",wait_until="domcontentloaded",timeout=60000)
+                page.get_by_text(tab,exact=True).first.click(timeout=15000)
+                if use_dates:
+                    start=datetime.date.today().replace(day=1).isoformat()
+                    end=datetime.date.today().isoformat()
+                    dates=page.locator('input[type="date"]')
+                    if dates.count()<2:
+                        raise RuntimeError("لم يتم العثور على حقلي التاريخ من/إلى بصيغة تاريخ؛ لم يتم التخمين.")
+                    dates.nth(0).fill(start)
+                    dates.nth(1).fill(end)
+                page.get_by_role("button",name="بحث").click(timeout=15000)
+                page.wait_for_timeout(2500)
+                export=page.get_by_text("تحميل إلى اكسيل",exact=True).last
+                with page.expect_download(timeout=30000) as info:
+                    export.click(timeout=15000)
+                download=info.value
+                path=unique_path(folder,report+"_"+datetime.date.today().isoformat(),".xlsx")
+                download.save_as(str(path))
+                self._set_status(report,"تم الحفظ","#18733c")
+                self._write("تم تنزيل "+report+": "+str(path))
+            except Exception as e:
+                self._set_status(report,"لم يكتمل","#b00020")
+                self._write("تعذر تنزيل "+report+": "+str(e))
+            finally:
+                ctx.close()
 
     def _download_sheets(self):
         dest=Path(self.dest.get()); dest.mkdir(parents=True,exist_ok=True)
