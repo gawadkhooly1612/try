@@ -1,1 +1,2 @@
-playwright==1.55.0\nkeyring==25.6.0\n
+playwright==1.55.0
+keyring==25.6.0
