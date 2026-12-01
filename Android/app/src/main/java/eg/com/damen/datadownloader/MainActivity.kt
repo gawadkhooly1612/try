@@ -96,7 +96,7 @@ class MainActivity : Activity() {
         }
         val password = EditText(this).apply {
             hint = "كلمة المرور"
-            singleLine = true
+            setSingleLine(true)
             textSize = 15f
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
