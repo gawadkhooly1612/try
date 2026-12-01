@@ -5,6 +5,7 @@ import os, sys, threading, queue, datetime, time
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
+import keyring
 
 # In the packaged EXE, load the Playwright browser shipped inside the bundle.
 if getattr(sys, "frozen", False):
@@ -19,6 +20,7 @@ SHEETS = [
     ("جرد المخزن", "1J8lLWHvb2ajFH66f19df2uq7hZIds8cat02UtDDITyg", "1409278387"),
 ]
 REPORTS = ["تقرير التجار والمحصلين", "تقرير التحويلات", "تقرير المعاملات"]
+CREDENTIAL_SERVICE = "DamenDataDownloader.Portal"
 
 def resource_dir():
     return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -54,7 +56,12 @@ class App:
         default.mkdir(parents=True, exist_ok=True)
         self.dest = tk.StringVar(value=str(default))
         self.status = {}
+        self.account_vars = {
+            "normal": (tk.StringVar(), tk.StringVar()),
+            "merchants": (tk.StringVar(), tk.StringVar()),
+        }
         self._build()
+        self._load_saved_credentials()
         self.root.after(150, self._poll)
 
     def _build(self):
@@ -64,6 +71,19 @@ class App:
         outer = ttk.Frame(self.root, padding=18); outer.pack(fill="both", expand=True)
         ttk.Label(outer, text=APP_NAME, font=("Segoe UI", 19, "bold")).pack(anchor="w")
         ttk.Label(outer, text="أداة مستقلة لتحميل الملفات دون تعديل Damen POS Manager", foreground="#555").pack(anchor="w", pady=(3,12))
+        creds=ttk.LabelFrame(outer,text="بيانات حسابات بوابة ضامن (تُحفظ بأمان على هذا الجهاز)",padding=10)
+        creds.pack(fill="x",pady=(0,10))
+        for col,(profile,label) in enumerate((("normal","الحساب المعتاد"),("merchants","الحساب الثاني"))):
+            panel=ttk.Frame(creds); panel.grid(row=0,column=col,sticky="nsew",padx=8)
+            ttk.Label(panel,text=label,font=("Segoe UI",10,"bold")).pack(anchor="e")
+            user_var,pass_var=self.account_vars[profile]
+            ttk.Label(panel,text="اسم المستخدم").pack(anchor="e",pady=(4,0))
+            ttk.Entry(panel,textvariable=user_var,justify="right").pack(fill="x")
+            ttk.Label(panel,text="كلمة المرور").pack(anchor="e",pady=(4,0))
+            entry=ttk.Entry(panel,textvariable=pass_var,show="*",justify="right")
+            entry.pack(fill="x")
+            ttk.Button(panel,text="حفظ / تحديث بيانات الحساب",command=lambda p=profile:self._save_credentials(p)).pack(fill="x",pady=(7,0))
+        creds.columnconfigure(0,weight=1); creds.columnconfigure(1,weight=1)
         ttk.Label(outer, text="حالة المصادر الخمسة", font=("Segoe UI", 12, "bold")).pack(anchor="w")
         self.rows = ttk.Frame(outer); self.rows.pack(fill="x", pady=7)
         items = [(REPORTS[0], "ضامن - الحساب الثاني"), (REPORTS[1], "ضامن - الحساب المعتاد"), (REPORTS[2], "ضامن - الحساب المعتاد"), (SHEETS[0][0], "Google Sheets"), (SHEETS[1][0], "Google Sheets")]
@@ -91,8 +111,44 @@ class App:
         self.log=tk.Text(outer,height=10,wrap="word",state="disabled",font=("Segoe UI",9))
         self.log.pack(fill="both",expand=True)
         self._write("جاهز. سجّل الدخول من الأزرار أعلاه؛ ستُحفظ الجلسات محليًا على هذا الجهاز.")
-        self._write("بيانات الدخول لا تُرسل إلى البرنامج ولا تُحفظ ككلمات مرور. لا يتم تعديل أي بيانات على البوابة أو جداول Google.")
+        self._write("كلمات مرور ضامن تُحفظ في Windows Credential Manager ولا تُكتب في ملفات البرنامج. لا تشارك ملف تعريف Windows مع الآخرين.")
         self._write("تم تحديد حقول تقارير ضامن من المعلومات التي أرسلتها. سيتم التحقق من عناصر الصفحة عند أول تشغيل.")
+
+    def _load_saved_credentials(self):
+        for profile,(user_var,pass_var) in self.account_vars.items():
+            try:
+                username=keyring.get_password(CREDENTIAL_SERVICE,profile+":username") or ""
+                user_var.set(username)
+                if username:
+                    pass_var.set(keyring.get_password(CREDENTIAL_SERVICE,profile+":password:"+username) or "")
+            except Exception as e:
+                self._write("تعذر قراءة بيانات الاعتماد المحفوظة من Windows: "+str(e))
+
+    def _save_credentials(self,profile):
+        user_var,pass_var=self.account_vars[profile]
+        username=user_var.get().strip()
+        password=pass_var.get()
+        if not username or not password:
+            messagebox.showwarning("بيانات ناقصة","أدخل اسم المستخدم وكلمة المرور للحساب قبل الحفظ.")
+            return
+        try:
+            old=keyring.get_password(CREDENTIAL_SERVICE,profile+":username")
+            if old and old != username:
+                try: keyring.delete_password(CREDENTIAL_SERVICE,profile+":password:"+old)
+                except keyring.errors.PasswordDeleteError: pass
+            keyring.set_password(CREDENTIAL_SERVICE,profile+":username",username)
+            keyring.set_password(CREDENTIAL_SERVICE,profile+":password:"+username,password)
+            self._write("تم حفظ بيانات "+("الحساب المعتاد" if profile=="normal" else "الحساب الثاني")+" في Windows Credential Manager.")
+            messagebox.showinfo("تم الحفظ","تم حفظ بيانات الحساب محليًا بأمان. لن تظهر كلمة المرور في سجل العمليات.")
+        except Exception as e:
+            messagebox.showerror("تعذر الحفظ","لم يتم حفظ بيانات الدخول في مخزن Windows الآمن: "+str(e))
+
+    def _get_credentials(self,profile):
+        username=keyring.get_password(CREDENTIAL_SERVICE,profile+":username")
+        if not username:
+            return None,None
+        password=keyring.get_password(CREDENTIAL_SERVICE,profile+":password:"+username)
+        return username,password
 
     def _choose(self):
         p=filedialog.askdirectory(initialdir=self.dest.get())
@@ -137,6 +193,21 @@ class App:
             ctx=self._browser_context(pw,"portal_"+profile)
             page=ctx.pages[0] if ctx.pages else ctx.new_page()
             page.goto(PORTAL,wait_until="domcontentloaded",timeout=60000)
+            username,password=self._get_credentials(profile)
+            if username and password:
+                try:
+                    user_field=page.locator('input:not([type="password"]):visible').first
+                    pass_field=page.locator('input[type="password"]:visible').first
+                    if user_field.count() and pass_field.count():
+                        user_field.fill(username,timeout=5000)
+                        pass_field.fill(password,timeout=5000)
+                        self._write("تمت تعبئة اسم المستخدم وكلمة المرور المحفوظين لـ"+label+". راجع البيانات واضغط زر الدخول بنفسك.")
+                    else:
+                        self._write("لم يتعرف البرنامج على حقول الدخول تلقائيًا؛ بيانات الحساب محفوظة ويمكنك إدخالها يدويًا من نافذة المتصفح.")
+                except Exception:
+                    self._write("تعذرت التعبئة التلقائية لحقول الدخول؛ يمكنك إدخال البيانات يدويًا، وهي محفوظة داخل البرنامج.")
+            else:
+                self._write("لا توجد بيانات محفوظة لهذا الحساب. أدخلها من قسم بيانات الحسابات ثم اضغط حفظ / تحديث.")
             self._write("اترك نافذة المتصفح مفتوحة بعد إتمام تسجيل الدخول. أغلقها عند الانتهاء لحفظ الجلسة.")
             while ctx.pages:
                 time.sleep(1)
