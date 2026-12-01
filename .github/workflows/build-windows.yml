@@ -10,7 +10,7 @@ jobs:
   build:
     runs-on: windows-latest
     env:
-      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}\\ms-playwright
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/ms-playwright
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
