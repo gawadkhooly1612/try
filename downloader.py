@@ -166,11 +166,10 @@ class App:
                 self._set_status(name,"جارٍ التحميل…","#996600")
                 url=f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=xlsx&gid={gid}"
                 try:
-                    page.goto(url,wait_until="domcontentloaded",timeout=60000)
-                    # Google may either trigger a download or show an authentication/permission page.
+                    # Google export normally responds with a download directly.
                     try:
-                        with page.expect_download(timeout=12000) as info:
-                            page.reload(wait_until="domcontentloaded",timeout=60000)
+                        with page.expect_download(timeout=20000) as info:
+                            page.goto(url,wait_until="domcontentloaded",timeout=60000)
                         download=info.value
                         path=unique_path(folder,name,".xlsx")
                         download.save_as(str(path))
