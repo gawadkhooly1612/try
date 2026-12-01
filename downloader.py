@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Damen Data Downloader - independent Windows desktop helper."""
 from __future__ import annotations
-import os, sys, threading, queue, datetime, webbrowser
+import os, sys, threading, queue, datetime, time
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
+
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 APP_NAME = "Damen Data Downloader"
 PORTAL = "https://apps.damen.com.eg/home"
@@ -14,14 +16,32 @@ SHEETS = [
 ]
 REPORTS = ["تقرير التجار والمحصلين", "تقرير التحويلات", "تقرير المعاملات"]
 
+def resource_dir():
+    return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+
 def app_dir():
-    base = os.getenv("LOCALAPPDATA") or str(Path.home())
-    p = Path(base) / "DamenDataDownloader"
+    base = Path(os.getenv("LOCALAPPDATA") or Path.home())
+    p = base / "DamenDataDownloader"
     p.mkdir(parents=True, exist_ok=True)
     return p
 
-def output_dir():
-    p = Path.home() / "Documents" / "Damen_POS_Manager" / "Portal_Reports" / datetime.date.today().isoformat()
+def browser_dir():
+    bundled = resource_dir() / "ms-playwright"
+    if bundled.exists():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(bundled)
+        return bundled
+    return None
+
+def unique_path(folder: Path, stem: str, suffix: str):
+    candidate = folder / f"{stem}{suffix}"
+    n = 2
+    while candidate.exists():
+        candidate = folder / f"{stem}_{n}{suffix}"
+        n += 1
+    return candidate
+
+def today_folder(root: Path):
+    p = root / datetime.date.today().isoformat()
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -29,11 +49,13 @@ class App:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("760x590")
-        self.root.minsize(700, 520)
+        self.root.geometry("820x650")
+        self.root.minsize(760, 580)
         self.q = queue.Queue()
         self.busy = False
-        self.dest = tk.StringVar(value=str(output_dir()))
+        default = Path.home() / "Documents" / "Damen_POS_Manager" / "Portal_Reports"
+        default.mkdir(parents=True, exist_ok=True)
+        self.dest = tk.StringVar(value=str(default))
         self.status = {}
         self._build()
         self.root.after(150, self._poll)
@@ -43,52 +65,139 @@ class App:
         try: style.theme_use("vista")
         except tk.TclError: pass
         outer = ttk.Frame(self.root, padding=18); outer.pack(fill="both", expand=True)
-        ttk.Label(outer, text="Damen Data Downloader", font=("Segoe UI", 19, "bold")).pack(anchor="w")
-        ttk.Label(outer, text="أداة مستقلة لتحميل التقارير والملفات دون تعديل Damen POS Manager", foreground="#555").pack(anchor="w", pady=(3,14))
-        ttk.Label(outer, text="مصادر التحميل", font=("Segoe UI", 12, "bold")).pack(anchor="w")
-        self.rows = ttk.Frame(outer); self.rows.pack(fill="x", pady=8)
-        items = [(REPORTS[0], "بوابة ضامن - الحساب الثاني"), (REPORTS[1], "بوابة ضامن - الحساب المعتاد"), (REPORTS[2], "بوابة ضامن - الحساب المعتاد"), (SHEETS[0][0], "Google Sheets"), (SHEETS[1][0], "Google Sheets")]
-        for i,(name,sub) in enumerate(items):
-            row=ttk.Frame(self.rows); row.pack(fill="x", pady=4)
+        ttk.Label(outer, text=APP_NAME, font=("Segoe UI", 19, "bold")).pack(anchor="w")
+        ttk.Label(outer, text="أداة مستقلة لتحميل الملفات دون تعديل Damen POS Manager", foreground="#555").pack(anchor="w", pady=(3,12))
+        ttk.Label(outer, text="حالة المصادر الخمسة", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        self.rows = ttk.Frame(outer); self.rows.pack(fill="x", pady=7)
+        items = [(REPORTS[0], "ضامن - الحساب الثاني"), (REPORTS[1], "ضامن - الحساب المعتاد"), (REPORTS[2], "ضامن - الحساب المعتاد"), (SHEETS[0][0], "Google Sheets"), (SHEETS[1][0], "Google Sheets")]
+        for name, sub in items:
+            row=ttk.Frame(self.rows); row.pack(fill="x", pady=3)
             ttk.Label(row,text=name,width=31).pack(side="left")
-            ttk.Label(row,text=sub,width=30,foreground="#666").pack(side="left")
+            ttk.Label(row,text=sub,width=27,foreground="#666").pack(side="left")
             v=ttk.Label(row,text="لم يبدأ",foreground="#777"); v.pack(side="right")
             self.status[name]=v
-        ttk.Separator(outer).pack(fill="x", pady=12)
+        ttk.Separator(outer).pack(fill="x", pady=10)
         ttk.Label(outer,text="مجلد حفظ الملفات").pack(anchor="w")
         r=ttk.Frame(outer); r.pack(fill="x",pady=5)
         ttk.Entry(r,textvariable=self.dest).pack(side="left",fill="x",expand=True)
         ttk.Button(r,text="استعراض",command=self._choose).pack(side="left",padx=6)
-        actions=ttk.Frame(outer); actions.pack(fill="x",pady=12)
-        self.start_btn=ttk.Button(actions,text="بدء التحميل",command=self.start); self.start_btn.pack(side="left")
-        ttk.Button(actions,text="تسجيل الدخول إلى ضامن",command=lambda:self.open_site(PORTAL)).pack(side="left",padx=7)
-        ttk.Button(actions,text="فتح Google Sheets",command=lambda:self.open_site("https://docs.google.com/")).pack(side="left")
+        actions=ttk.Frame(outer); actions.pack(fill="x",pady=8)
+        ttk.Button(actions,text="تسجيل الدخول إلى ضامن (الحساب المعتاد)",command=lambda:self._thread(self._login_portal,"normal")).pack(side="left")
+        ttk.Button(actions,text="تسجيل الدخول إلى ضامن (الحساب الثاني)",command=lambda:self._thread(self._login_portal,"merchants")).pack(side="left",padx=6)
+        ttk.Button(actions,text="تسجيل الدخول إلى Google",command=lambda:self._thread(self._login_google)).pack(side="left")
+        actions2=ttk.Frame(outer); actions2.pack(fill="x",pady=5)
+        self.start_btn=ttk.Button(actions2,text="تحميل ملفي Google Sheets",command=lambda:self._thread(self._download_sheets)); self.start_btn.pack(side="left")
+        ttk.Button(actions2,text="فتح مجلد الحفظ",command=self._open_folder).pack(side="left",padx=6)
         ttk.Label(outer,text="سجل العمليات",font=("Segoe UI",11,"bold")).pack(anchor="w",pady=(8,4))
-        self.log=tk.Text(outer,height=9,wrap="word",state="disabled",font=("Consolas",9))
+        self.log=tk.Text(outer,height=10,wrap="word",state="disabled",font=("Segoe UI",9))
         self.log.pack(fill="both",expand=True)
-        self._write("تم تشغيل الأداة. لم يتم إجراء أي اتصال أو تنزيل تلقائي بعد.")
-        self._write("المرحلة التالية: استكمال وفحص خطوات التقارير داخل بوابة ضامن بعد تسجيل الدخول.")
+        self._write("جاهز. سجّل الدخول من الأزرار أعلاه؛ ستُحفظ الجلسات محليًا على هذا الجهاز.")
+        self._write("بيانات الدخول لا تُرسل إلى البرنامج ولا تُحفظ ككلمات مرور. لا يتم تعديل أي بيانات على البوابة أو جداول Google.")
+        self._write("تنزيل تقارير ضامن سيُفعّل بعد التحقق من شكل صفحة التقارير الفعلية.")
 
     def _choose(self):
         p=filedialog.askdirectory(initialdir=self.dest.get())
         if p:self.dest.set(p)
 
+    def _open_folder(self):
+        p=Path(self.dest.get()); p.mkdir(parents=True,exist_ok=True)
+        os.startfile(str(p))
+
     def _write(self,s):
-        self.log.configure(state="normal"); self.log.insert("end",s+"\n"); self.log.see("end"); self.log.configure(state="disabled")
+        self.q.put(("log",s))
 
-    def open_site(self,url):
-        webbrowser.open(url)
-        self._write("تم فتح المتصفح الافتراضي: "+url)
+    def _set_status(self,name,value,color="#555"):
+        self.q.put(("status",name,value,color))
 
-    def start(self):
-        messagebox.showinfo("إعداد التشغيل","واجهة البرنامج جاهزة. لم يتم تفعيل التنزيل الآلي قبل التحقق من مسارات وأزرار التقارير الفعلية وتسجيل الدخول الآمن. لن ننفذ تنزيلًا تخمينيًا أو نطلب كلمة المرور داخل البرنامج.")
-        self._write("طلب بدء التحميل: بانتظار استكمال معاينة صفحات البوابة وتأكيد محددات التنزيل.")
+    def _thread(self,fn,*args):
+        if self.busy:
+            messagebox.showinfo("انتظر","هناك عملية أخرى قيد التنفيذ.")
+            return
+        self.busy=True
+        self.start_btn.configure(state="disabled")
+        threading.Thread(target=self._worker,args=(fn,args),daemon=True).start()
+
+    def _worker(self,fn,args):
+        try: fn(*args)
+        except Exception as e: self._write("خطأ: "+str(e))
+        finally:
+            self.q.put(("busy",False))
+
+    def _browser_context(self, pw, profile):
+        browser_dir()
+        user_data = app_dir() / "profiles" / profile
+        user_data.mkdir(parents=True,exist_ok=True)
+        return pw.chromium.launch_persistent_context(
+            user_data_dir=str(user_data), headless=False, accept_downloads=True,
+            downloads_path=str(Path(self.dest.get()))
+        )
+
+    def _login_portal(self, profile):
+        label = "الحساب الثاني" if profile=="merchants" else "الحساب المعتاد"
+        self._write("فتح نافذة ضامن لتسجيل الدخول باستخدام "+label+". أدخل بياناتك بنفسك داخل نافذة المتصفح.")
+        with sync_playwright() as pw:
+            ctx=self._browser_context(pw,"portal_"+profile)
+            page=ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto(PORTAL,wait_until="domcontentloaded",timeout=60000)
+            self._write("اترك نافذة المتصفح مفتوحة بعد إتمام تسجيل الدخول. أغلقها عند الانتهاء لحفظ الجلسة.")
+            while ctx.pages:
+                time.sleep(1)
+            ctx.close()
+        self._write("أُغلقت نافذة ضامن. تم الاحتفاظ بملف الجلسة المحلي.")
+
+    def _login_google(self):
+        self._write("فتح Google لتسجيل الدخول. استخدم حسابك المعتاد داخل المتصفح، ثم أغلق النافذة.")
+        with sync_playwright() as pw:
+            ctx=self._browser_context(pw,"google")
+            page=ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto("https://docs.google.com/",wait_until="domcontentloaded",timeout=60000)
+            while ctx.pages:
+                time.sleep(1)
+            ctx.close()
+        self._write("أُغلقت نافذة Google. تم الاحتفاظ بملف الجلسة المحلي.")
+
+    def _download_sheets(self):
+        dest=Path(self.dest.get()); dest.mkdir(parents=True,exist_ok=True)
+        folder=today_folder(dest)
+        with sync_playwright() as pw:
+            ctx=self._browser_context(pw,"google")
+            page=ctx.pages[0] if ctx.pages else ctx.new_page()
+            for name,sheet_id,gid in SHEETS:
+                self._set_status(name,"جارٍ التحميل…","#996600")
+                url=f"https://docs.google.com/spreadsheets/d/{sheet_id}/export?format=xlsx&gid={gid}"
+                try:
+                    page.goto(url,wait_until="domcontentloaded",timeout=60000)
+                    # Google may either trigger a download or show an authentication/permission page.
+                    try:
+                        with page.expect_download(timeout=12000) as info:
+                            page.reload(wait_until="domcontentloaded",timeout=60000)
+                        download=info.value
+                        path=unique_path(folder,name,".xlsx")
+                        download.save_as(str(path))
+                        self._set_status(name,"تم الحفظ","#18733c")
+                        self._write(f"نجح تنزيل {name}: {path}")
+                    except PlaywrightTimeoutError:
+                        title=page.title()
+                        self._set_status(name,"لم يتم","#b00020")
+                        self._write(f"تعذر تنزيل {name}. الصفحة الحالية: {title}. تحقق من تسجيل الدخول والصلاحية، ثم أعد المحاولة.")
+                except Exception as e:
+                    self._set_status(name,"فشل","#b00020")
+                    self._write(f"فشل تنزيل {name}: {e}")
+            ctx.close()
+        self._write("انتهت محاولة تنزيل ملفات Google Sheets.")
 
     def _poll(self):
         try:
             while True:
                 item=self.q.get_nowait()
-                self._write(item)
+                if item[0]=="log":
+                    self.log.configure(state="normal"); self.log.insert("end",item[1]+"\n"); self.log.see("end"); self.log.configure(state="disabled")
+                elif item[0]=="status":
+                    _,name,value,color=item
+                    if name in self.status:self.status[name].configure(text=value,foreground=color)
+                elif item[0]=="busy":
+                    self.busy=item[1]
+                    self.start_btn.configure(state="normal")
         except queue.Empty: pass
         self.root.after(150,self._poll)
 
