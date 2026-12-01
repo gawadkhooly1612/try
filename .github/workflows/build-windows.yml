@@ -9,6 +9,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}\\ms-playwright
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,8 +21,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pyinstaller
-      - name: Build executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name DamenDataDownloader downloader.py
+      - name: Install Chromium runtime
+        run: python -m playwright install chromium
+      - name: Build executable with browser runtime
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name DamenDataDownloader --add-data "ms-playwright;ms-playwright" downloader.py
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
