@@ -26,7 +26,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : Activity() {
-    private val portalUrl = "https://apps.damen.com.eg/home"
+    private val portalUrl = "https://apps.damen.com.eg/"
     private val storeUrl = "https://docs.google.com/spreadsheets/d/1baqVJuhcZCD08RwQ1lb_19pPcwMxS6iXnJjnDA8owb4/edit?gid=0#gid=0"
     private val inventoryUrl = "https://docs.google.com/spreadsheets/d/1J8LWHvb2ajFH66f19df2uq7hZIds8cat02UtDDITyg/edit?gid=1409278387#gid=1409278387"
 
