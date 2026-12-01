@@ -25,13 +25,6 @@ def app_dir():
     p.mkdir(parents=True, exist_ok=True)
     return p
 
-def browser_dir():
-    bundled = resource_dir() / "ms-playwright"
-    if bundled.exists():
-        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(bundled)
-        return bundled
-    return None
-
 def unique_path(folder: Path, stem: str, suffix: str):
     candidate = folder / f"{stem}{suffix}"
     n = 2
@@ -126,11 +119,11 @@ class App:
             self.q.put(("busy",False))
 
     def _browser_context(self, pw, profile):
-        browser_dir()
         user_data = app_dir() / "profiles" / profile
         user_data.mkdir(parents=True,exist_ok=True)
         return pw.chromium.launch_persistent_context(
             user_data_dir=str(user_data), headless=False, accept_downloads=True,
+            channel="msedge",
             downloads_path=str(Path(self.dest.get()))
         )
 
