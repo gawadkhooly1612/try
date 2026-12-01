@@ -90,7 +90,7 @@ class MainActivity : Activity() {
         panel.addView(text(title, 16, 0xFF243447.toInt(), true))
         val username = EditText(this).apply {
             hint = "اسم المستخدم"
-            singleLine = true
+            setSingleLine(true)
             textSize = 15f
             inputType = InputType.TYPE_CLASS_TEXT
         }
