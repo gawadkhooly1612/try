@@ -266,7 +266,12 @@ class App:
             ctx=self._browser_context(pw,"portal_"+profile)
             page=ctx.pages[0] if ctx.pages else ctx.new_page()
             try:
-                page.goto("https://apps.damen.com.eg/reportsNew",wait_until="domcontentloaded",timeout=60000)
+                # افتح البوابة من عنوانها الرئيسي ثم اتبع مسار التقارير من واجهة الموقع
+                self._open_portal_page(page)
+                page.get_by_text("التقارير",exact=True).first.click(timeout=15000)
+                page.wait_for_timeout(700)
+                page.get_by_text("تقارير النظام الجديد",exact=True).first.click(timeout=15000)
+                page.wait_for_load_state("domcontentloaded",timeout=20000)
                 page.get_by_text(tab,exact=True).first.click(timeout=15000)
                 if use_dates:
                     start=datetime.date.today().replace(day=1).isoformat()
