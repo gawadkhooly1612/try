@@ -48,8 +48,8 @@ class App:
     def __init__(self, root):
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("820x650")
-        self.root.minsize(760, 580)
+        self.root.geometry("900x780")
+        self.root.minsize(820, 700)
         self.q = queue.Queue()
         self.busy = False
         default = Path.home() / "Documents" / "Damen_POS_Manager" / "Portal_Reports"
