@@ -6,6 +6,10 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
+# In the packaged EXE, load the Playwright browser shipped inside the bundle.
+if getattr(sys, "frozen", False):
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(Path(sys._MEIPASS) / "ms-playwright")
+
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 APP_NAME = "Damen Data Downloader"
@@ -123,7 +127,6 @@ class App:
         user_data.mkdir(parents=True,exist_ok=True)
         return pw.chromium.launch_persistent_context(
             user_data_dir=str(user_data), headless=False, accept_downloads=True,
-            channel="msedge",
             downloads_path=str(Path(self.dest.get()))
         )
 
